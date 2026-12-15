@@ -297,7 +297,7 @@ def converter_link_da_planilha(link):
 
 
 def main():
-    st.title("🏆 Olimpíadas — Organizador de Equipes")
+    st.title("🏆 Olimpíadas — Organizador dos times das bandeiras")
     st.write(
         "Envie a planilha das olimpíadas e o programa gera as listas "
         "por esporte e categoria, e avisa onde há erro ou dado faltando."
