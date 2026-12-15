@@ -1,147 +1,66 @@
 """
-Organizador das Olimpíadas - classes do programa.
+Organizador das Olimpíadas
+===========================
 
-    Aluno       -> dados de UMA pessoa (nome, turma, número, telefone, esportes...)
-    Equipe      -> lista de alunos de um esporte + categoria + gênero
-    Campeonato  -> lê a planilha, cria os alunos, monta as equipes e verifica problemas
+Programa que lê a planilha das olimpíadas escolares, gera as listas
+por esporte/categoria e avisa onde há erro ou dado faltando.
 
-Regra de ouro do projeto:
-    dado de uma pessoa fica no Aluno, lista de um esporte fica na Equipe,
-    e regra que envolve todo mundo (duplicados, por exemplo) fica no Campeonato.
+Como rodar:
+    pip install streamlit pandas openpyxl
+    streamlit run app.py
+
+A ideia principal, em uma frase:
+    dado de uma pessoa fica no Aluno, lista de um esporte fica na
+    Equipe, e regra que envolve todo mundo fica no Campeonato.
 """
+
 import re
 import unicodedata
-from collections import defaultdict
+from pathlib import Path
 
 import pandas as pd
-
-GENEROS = ("Feminino", "Masculino")
-
-# Marcações aceitas como "inscrito" (comparadas sem acento e em minúsculas)
-MARCAS_INSCRICAO = {"x", "sim", "s", "1", "v", "✓", "✔"}
-# Marcações que significam "não inscrito" (não geram alerta)
-MARCAS_VAZIAS = {"0", "nao", "n", "-", "--"}
-
-# Nomes de coluna (sem acento, minúsculos) que o programa reconhece
-COL_NOME = {"nome", "aluno", "nome do aluno"}
-COL_TURMA = {"turma"}
-COL_NUMERO = {"numero", "num", "n", "no"}
-COL_TELEFONE = {"telefone", "tel", "celular", "fone", "contato"}
-# Se alguma destas palavras aparecer no título, a coluna NÃO é esporte
-PALAVRAS_IGNORADAS = {"resp", "responsavel", "obs", "observacao", "observacoes",
-                      "email", "nasc", "nascimento", "cpf", "rg"}
-
-COLUNAS_PROBLEMAS = ["Tipo", "Aluno", "Categoria", "Gênero", "Turma", "Aba", "Linha", "Detalhe"]
+import streamlit as st
 
 
-# ------------------------------------------------------------------ utilidades
-def sem_acento(texto):
-    decomposto = unicodedata.normalize("NFKD", str(texto))
-    return "".join(c for c in decomposto if not unicodedata.combining(c))
-
-
-def chave(texto):
-    """Versão 'comparável' de um texto: sem acento, minúsculo, espaços normalizados."""
-    return re.sub(r"\s+", " ", sem_acento(texto)).strip().lower()
-
-
-def limpar(valor):
-    """Converte qualquer valor lido da planilha em texto limpo ('' se estiver vazio)."""
-    if valor is None:
-        return ""
-    texto = str(valor).strip()
-    if texto.lower() in ("nan", "none", "nat"):
-        return ""
-    if re.fullmatch(r"\d+\.0", texto):  # 2198190945.0 -> 2198190945
-        texto = texto[:-2]
-    return texto
-
-
-def rotulo_categoria(numero):
-    return f"{numero}ª Categoria"
-
-
-def formatar_esporte(titulo):
-    """'HANDEBOL' -> 'Handebol', mas mantém siglas e códigos: 'TDM', 'FUT7'."""
-    t = " ".join(titulo.split())
-    if len(t) <= 4 or any(c.isdigit() for c in t):
-        return t.upper()
-    return t[:1].upper() + t[1:].lower()
-
-
-def interpretar_nome_da_aba(nome_aba):
-    """'2ª Cat Fem' -> (2, 'Feminino'). Devolve None se a aba não seguir o modelo."""
-    k = chave(nome_aba)
-    achou = re.search(r"(\d+)\s*[ao]?\s*cat", k)
-    if not achou:
-        return None
-    if "fem" in k:
-        genero = "Feminino"
-    elif "masc" in k:
-        genero = "Masculino"
-    else:
-        return None
-    return int(achou.group(1)), genero
-
-
-# ------------------------------------------------------------------ Aluno
+# ----------------------------------------------------------------------
+# Classe Aluno: guarda os dados de UMA pessoa
+# ----------------------------------------------------------------------
 class Aluno:
-    """Uma pessoa inscrita nas olimpíadas."""
-
-    def __init__(self, nome, turma, numero, telefone, categoria, genero, aba="", linha=None):
+    def __init__(self, nome, turma, numero, telefone, categoria, genero):
         self.nome = nome
         self.turma = turma
         self.numero = numero
         self.telefone = telefone
-        self.categoria = categoria      # número da categoria (1, 2, 3, 4...)
-        self.genero = genero            # "Feminino" ou "Masculino"
-        self.esportes = []              # esportes em que se inscreveu
-        self.marcacoes_invalidas = []   # [(esporte, texto)] marcações que não deu para entender
-        self.aba = aba                  # de onde veio (para achar o erro na planilha)
-        self.linha = linha
+        self.categoria = categoria
+        self.genero = genero
+        self.esportes = []  # lista de esportes em que ele se inscreveu
 
     def inscrever(self, esporte):
+        """Inscreve o aluno num esporte, sem repetir."""
         if esporte not in self.esportes:
             self.esportes.append(esporte)
 
     def total_de_esportes(self):
         return len(self.esportes)
 
-    def campos_faltando(self):
+    def dados_faltando(self):
+        """Devolve a lista de campos importantes que estão vazios."""
         faltando = []
         if not self.nome:
             faltando.append("nome")
+        if not self.turma:
+            faltando.append("turma")
         if not self.numero:
             faltando.append("número")
         if not self.telefone:
             faltando.append("telefone")
         return faltando
 
-    def dados_completos(self):
-        return not self.campos_faltando()
 
-    @property
-    def telefone_digitos(self):
-        return re.sub(r"\D", "", self.telefone)
-
-    def telefone_valido(self):
-        """Aceita DDD + número (10 ou 11 dígitos), com ou sem o 55 na frente."""
-        d = self.telefone_digitos
-        if len(d) in (12, 13) and d.startswith("55"):
-            d = d[2:]
-        return len(d) in (10, 11)
-
-    def chave_nome(self):
-        return chave(self.nome)
-
-    def __repr__(self):
-        return f"Aluno({self.nome!r}, {rotulo_categoria(self.categoria)}, {self.genero})"
-
-
-# ------------------------------------------------------------------ Equipe
+# ----------------------------------------------------------------------
+# Classe Equipe: um grupo concreto, ex. "Basquete, 1ª Cat, Feminino"
+# ----------------------------------------------------------------------
 class Equipe:
-    """Grupo de alunos de um esporte numa categoria e gênero. Ex.: Basquete, 1ª Cat, Feminino."""
-
     def __init__(self, esporte, categoria, genero):
         self.esporte = esporte
         self.categoria = categoria
@@ -156,207 +75,286 @@ class Equipe:
         return len(self.alunos)
 
     def listar_alunos(self):
-        """Lista (em ordem alfabética) com os dados que vão para a lista final."""
-        ordenados = sorted(self.alunos, key=lambda a: a.chave_nome())
-        return [{"Nome": a.nome, "Turma": a.turma, "Número": a.numero, "Telefone": a.telefone}
-                for a in ordenados]
+        """Devolve os alunos como lista de dicionários, pronta pra tabela."""
+        return [
+            {
+                "NOME": aluno.nome,
+                "TURMA": aluno.turma,
+                "NÚMERO": aluno.numero,
+                "TELEFONE": aluno.telefone,
+            }
+            for aluno in self.alunos
+        ]
 
-    def __repr__(self):
-        return f"Equipe({self.esporte} - {rotulo_categoria(self.categoria)} - {self.genero}: {self.quantidade()})"
 
-
-# ------------------------------------------------------------------ Campeonato
+# ----------------------------------------------------------------------
+# Classe Campeonato: coordena tudo
+# Lê a planilha, cria os Alunos, monta as Equipes e verifica problemas.
+# ----------------------------------------------------------------------
 class Campeonato:
-    """Coordena tudo: lê a planilha, monta as equipes e procura problemas."""
+    # Colunas que NÃO são esporte. Todo o resto da planilha é esporte.
+    # Os nomes aqui estão sem acento porque a comparação ignora
+    # acento e maiúscula/minúscula: "Número", "NUMERO" e "número"
+    # são tratados como a mesma coluna.
+    COLUNAS_FIXAS = {"NOME", "TURMA", "NUMERO", "TELEFONE"}
 
     def __init__(self):
         self.alunos = []
-        self.equipes = {}                 # (esporte, categoria, genero) -> Equipe
-        self.abas_lidas = []              # [(nome da aba, categoria, genero, [esportes])]
-        self.abas_ignoradas = []          # [(nome da aba, motivo)]
-        self._nomes_esportes = {}         # chave do cabeçalho -> nome bonito
+        self.equipes = {}  # chave: (esporte, categoria, gênero) -> Equipe
 
-    @classmethod
-    def de_planilha(cls, arquivo):
-        """Atalho: lê a planilha e já gera as equipes."""
-        campeonato = cls()
-        campeonato.carregar_planilha(arquivo)
-        campeonato.gerar_equipes()
-        return campeonato
+    # ---------- leitura da planilha ----------
+    def carregar(self, abas):
+        """
+        Recebe as abas já lidas pelo Pandas:
+            abas = {"1ª Cat Fem": tabela, "1ª Cat Masc": tabela, ...}
+        Para cada linha da planilha, cria um objeto Aluno e inscreve
+        esse aluno nos esportes em que a célula tem "X".
+        """
+        for nome_da_aba, tabela in abas.items():
+            categoria, genero = self._categoria_e_genero(nome_da_aba)
+            esportes_da_aba = self._esportes_da_aba(tabela)
+            # Mapa do nome "arrumado" da coluna para o nome original
+            # dela na planilha. Assim "Nome", "NOME" e "nome" funcionam.
+            colunas = {
+                self._normalizar(coluna): coluna for coluna in tabela.columns
+            }
 
-    # ---------- leitura
-    def carregar_planilha(self, arquivo):
-        """Lê todas as abas do Excel. 'arquivo' pode ser um caminho ou um arquivo aberto."""
-        abas = pd.read_excel(arquivo, sheet_name=None, header=None, dtype=str)
-        for nome_aba, tabela in abas.items():
-            self._ler_aba(nome_aba, tabela)
+            def celula(linha, nome):
+                coluna = colunas.get(nome)
+                return linha.get(coluna) if coluna is not None else None
 
-    def _nome_esporte(self, titulo):
-        k = chave(titulo)
-        if k not in self._nomes_esportes:
-            self._nomes_esportes[k] = formatar_esporte(titulo)
-        return self._nomes_esportes[k]
+            for _, linha in tabela.iterrows():
+                aluno = Aluno(
+                    nome=self._texto(celula(linha, "NOME")),
+                    turma=self._texto(celula(linha, "TURMA")),
+                    numero=self._texto(celula(linha, "NUMERO")),
+                    telefone=self._texto(celula(linha, "TELEFONE")),
+                    categoria=categoria,
+                    genero=genero,
+                )
 
-    def _ler_aba(self, nome_aba, tabela):
-        info = interpretar_nome_da_aba(nome_aba)
-        if info is None:
-            self.abas_ignoradas.append((nome_aba, "o nome não indica categoria e gênero (ex.: '2ª Cat Fem')"))
-            return
-        categoria, genero = info
+                # Inscreve o aluno onde tiver X (ou "sim", ou 1).
+                for esporte, coluna_original in esportes_da_aba:
+                    if self._eh_inscricao(linha.get(coluna_original)):
+                        aluno.inscrever(esporte)
 
-        tabela = tabela.dropna(how="all").dropna(axis=1, how="all")
-        linha_cabecalho = None
-        for idx, linha in tabela.head(15).iterrows():
-            if any(chave(limpar(v)) in COL_NOME for v in linha):
-                linha_cabecalho = idx
-                break
-        if linha_cabecalho is None:
-            self.abas_ignoradas.append((nome_aba, "não achei a coluna NOME"))
-            return
-
-        # Descobre o papel de cada coluna a partir do cabeçalho
-        col_nome = col_turma = col_numero = col_tel = None
-        col_esportes = {}  # coluna -> nome do esporte
-        for col in tabela.columns:
-            titulo = limpar(tabela.loc[linha_cabecalho, col])
-            k = chave(titulo)
-            if not k:
-                continue
-            palavras = set(re.findall(r"[a-z0-9]+", k))
-            if k in COL_NOME:
-                col_nome = col
-            elif palavras & PALAVRAS_IGNORADAS:
-                continue
-            elif k in COL_TURMA:
-                col_turma = col
-            elif k in COL_NUMERO:
-                col_numero = col
-            elif k in COL_TELEFONE:
-                col_tel = col
-            else:
-                col_esportes[col] = self._nome_esporte(titulo)
-
-        def valor(linha, col):
-            return limpar(linha[col]) if col is not None else ""
-
-        for idx, linha in tabela.loc[tabela.index > linha_cabecalho].iterrows():
-            aluno = Aluno(valor(linha, col_nome), valor(linha, col_turma), valor(linha, col_numero),
-                          valor(linha, col_tel), categoria, genero, aba=nome_aba, linha=int(idx) + 1)
-            for col, esporte in col_esportes.items():
-                marca = limpar(linha[col])
-                if not marca:
-                    continue
-                k = chave(marca)
-                if k in MARCAS_INSCRICAO:
-                    aluno.inscrever(esporte)
-                elif k not in MARCAS_VAZIAS:
-                    aluno.marcacoes_invalidas.append((esporte, marca))
-            linha_vazia = not (aluno.nome or aluno.turma or aluno.numero or aluno.telefone
-                               or aluno.esportes or aluno.marcacoes_invalidas)
-            if not linha_vazia:
                 self.alunos.append(aluno)
 
-        self.abas_lidas.append((nome_aba, categoria, genero, list(col_esportes.values())))
+        self.gerar_equipes()
 
-    # ---------- equipes
     def gerar_equipes(self):
-        """Cria uma Equipe para cada (esporte, categoria, gênero) com a lista de alunos inscritos."""
+        """Monta uma Equipe para cada combinação esporte + categoria + gênero."""
         self.equipes = {}
         for aluno in self.alunos:
             for esporte in aluno.esportes:
-                k = (esporte, aluno.categoria, aluno.genero)
-                if k not in self.equipes:
-                    self.equipes[k] = Equipe(*k)
-                self.equipes[k].adicionar_aluno(aluno)
+                chave = (esporte, aluno.categoria, aluno.genero)
+                if chave not in self.equipes:
+                    self.equipes[chave] = Equipe(esporte, aluno.categoria, aluno.genero)
+                self.equipes[chave].adicionar_aluno(aluno)
 
+    # ---------- verificações ----------
+    def verificar_problemas(self):
+        """Procura erros comuns e devolve uma lista de avisos em texto."""
+        problemas = []
+
+        # Aluno duplicado: mesmo nome, na mesma categoria e gênero.
+        vistos = {}
+        for aluno in self.alunos:
+            chave = (aluno.nome.lower(), aluno.categoria, aluno.genero)
+            if aluno.nome and chave in vistos:
+                problemas.append(
+                    f"Aluno duplicado: {aluno.nome} "
+                    f"({aluno.categoria}, {aluno.genero}) aparece mais de uma vez."
+                )
+            vistos[chave] = aluno
+
+        for aluno in self.alunos:
+            faltando = aluno.dados_faltando()
+            if faltando:
+                problemas.append(
+                    f"{aluno.nome or '(sem nome)'} "
+                    f"({aluno.categoria}, {aluno.genero}) está sem: "
+                    + ", ".join(faltando)
+                    + "."
+                )
+            if aluno.total_de_esportes() == 0:
+                problemas.append(
+                    f"{aluno.nome} ({aluno.categoria}, {aluno.genero}) "
+                    "não marcou nenhum esporte."
+                )
+            if aluno.total_de_esportes() >= 4:
+                problemas.append(
+                    f"{aluno.nome} ({aluno.categoria}, {aluno.genero}) "
+                    f"está inscrito em {aluno.total_de_esportes()} esportes. "
+                    "Vale conferir se é isso mesmo."
+                )
+
+        return problemas
+
+    # ---------- consultas usadas pela tela ----------
     def esportes(self):
-        return sorted({e for (e, _, _) in self.equipes})
+        return sorted({esporte for esporte, _, _ in self.equipes})
 
-    def categorias(self, esporte=None):
-        return sorted({c for (e, c, _) in self.equipes if esporte is None or e == esporte})
+    def categorias(self):
+        return sorted({categoria for _, categoria, _ in self.equipes})
 
-    def quantidade(self, esporte, categoria, genero):
-        equipe = self.equipes.get((esporte, categoria, genero))
-        return equipe.quantidade() if equipe else 0
+    def generos(self):
+        return sorted({genero for _, _, genero in self.equipes})
 
-    def resumo_texto(self, esporte, categoria):
-        """Ex.: '17 alunas e 13 alunos'."""
-        f = self.quantidade(esporte, categoria, "Feminino")
-        m = self.quantidade(esporte, categoria, "Masculino")
-        return (f"{f} aluna{'' if f == 1 else 's'} e "
-                f"{m} aluno{'' if m == 1 else 's'}")
-
-    def lista_por_esporte(self, esporte, categoria):
-        """Lista final do esporte/categoria: feminino primeiro e masculino embaixo."""
-        linhas = []
-        for genero in GENEROS:
-            equipe = self.equipes.get((esporte, categoria, genero))
-            if equipe:
-                for dados in equipe.listar_alunos():
-                    linhas.append({"Gênero": genero, **dados})
-        return pd.DataFrame(linhas, columns=["Gênero", "Nome", "Turma", "Número", "Telefone"])
+    def buscar_equipe(self, esporte, categoria, genero):
+        return self.equipes.get((esporte, categoria, genero))
 
     def alunos_por_esporte(self):
-        """Tabela com a quantidade de alunos de cada equipe."""
-        linhas = [{"Esporte": e.esporte, "Categoria": rotulo_categoria(e.categoria),
-                   "Gênero": e.genero, "Alunos": e.quantidade()}
-                  for e in self.equipes.values()]
-        tabela = pd.DataFrame(linhas, columns=["Esporte", "Categoria", "Gênero", "Alunos"])
-        return tabela.sort_values(["Esporte", "Categoria", "Gênero"]).reset_index(drop=True)
+        """Conta quantos alunos há em cada esporte, somando tudo."""
+        contagem = {}
+        for (esporte, _, _), equipe in self.equipes.items():
+            contagem[esporte] = contagem.get(esporte, 0) + equipe.quantidade()
+        return contagem
 
-    # ---------- verificação
-    def verificar_problemas(self, max_esportes=4):
-        """Procura erros e dados faltando. Devolve uma tabela pronta para exibir."""
-        linhas = []
+    # ---------- ajudantes internos ----------
+    def _esportes_da_aba(self, tabela):
+        """
+        Descobre os esportes pelo cabeçalho da planilha.
+        Não escrevemos os nomes dos esportes no código: se outra
+        olimpíada tiver natação, o programa descobre sozinho.
+        """
+        esportes = []
+        for coluna in tabela.columns:
+            nome = self._normalizar(coluna)
+            if nome in self.COLUNAS_FIXAS:
+                continue
+            if "RESP" in nome:  # ex.: TELEFONE DO RESPONSÁVEL
+                continue
+            # Guarda o nome de exibição (em maiúsculas, como na
+            # planilha de exemplo) e o nome original da coluna,
+            # que é o que serve para ler a célula da linha.
+            esportes.append((str(coluna).strip().upper(), coluna))
+        return esportes
 
-        def registrar(tipo, aluno, detalhe):
-            linhas.append({"Tipo": tipo, "Aluno": aluno.nome or "(sem nome)",
-                           "Categoria": rotulo_categoria(aluno.categoria), "Gênero": aluno.genero,
-                           "Turma": aluno.turma, "Aba": aluno.aba, "Linha": aluno.linha,
-                           "Detalhe": detalhe})
+    @staticmethod
+    def _normalizar(nome):
+        """'Número' -> 'NUMERO'; ' telefone ' -> 'TELEFONE'."""
+        texto = unicodedata.normalize("NFKD", str(nome).strip())
+        sem_acento = "".join(c for c in texto if not unicodedata.combining(c))
+        return sem_acento.upper()
 
-        # 1) problemas de cada aluno isoladamente
-        for a in self.alunos:
-            if not a.nome:
-                registrar("Nome em branco", a, "Linha com dados, mas sem o nome do aluno.")
-            if not a.telefone:
-                registrar("Sem telefone", a, "Telefone não preenchido.")
-            elif not a.telefone_valido():
-                registrar("Telefone inválido", a,
-                          f"'{a.telefone}' não parece ter DDD + número (10 ou 11 dígitos).")
-            if not a.numero:
-                registrar("Sem número", a, "Número não preenchido.")
-            if a.total_de_esportes() == 0:
-                registrar("Sem esporte", a, "Não marcou nenhum esporte.")
-            elif a.total_de_esportes() > max_esportes:
-                registrar("Muitos esportes", a,
-                          f"Inscrito em {a.total_de_esportes()} esportes: {', '.join(a.esportes)}.")
-            for esporte, texto in a.marcacoes_invalidas:
-                registrar("Marcação não reconhecida", a,
-                          f"Em {esporte} está '{texto}' (não contei como inscrição).")
+    def _categoria_e_genero(self, nome_da_aba):
+        """Ex.: '2ª Cat Fem' -> ('2ª Cat', 'Feminino')."""
+        texto = str(nome_da_aba).strip()
+        genero = "—"
+        if re.search(r"\bfem", texto, re.IGNORECASE):
+            genero = "Feminino"
+        elif re.search(r"\bmasc", texto, re.IGNORECASE):
+            genero = "Masculino"
 
-        # 2) problemas que comparam vários alunos (por isso ficam no Campeonato)
-        por_nome = defaultdict(list)
-        for a in self.alunos:
-            if a.nome:
-                por_nome[a.chave_nome()].append(a)
-        for grupo in por_nome.values():
-            if len(grupo) > 1:
-                for a in grupo:
-                    outros = [o for o in grupo if o is not a]
-                    onde = "; ".join(f"{o.aba}, linha {o.linha}, turma {o.turma or '?'}" for o in outros)
-                    registrar("Aluno duplicado", a, f"Mesmo nome também em: {onde}.")
+        # Tira a palavra do gênero e o que vem depois de "-" (ex.: "- 25").
+        categoria = re.sub(r"\b(fem|masc|feminino|masculino)\b.*", "", texto, flags=re.I)
+        categoria = categoria.split("-")[0].strip()
+        return categoria or texto, genero
 
-        por_telefone = defaultdict(list)
-        for a in self.alunos:
-            if a.telefone_digitos:
-                por_telefone[a.telefone_digitos].append(a)
-        for grupo in por_telefone.values():
-            if len({a.chave_nome() for a in grupo}) > 1:
-                for a in grupo:
-                    outros = [o.nome or "(sem nome)" for o in grupo if o is not a]
-                    registrar("Telefone repetido", a,
-                              f"Mesmo telefone de: {', '.join(outros)} (pode ser telefone deslocado).")
+    @staticmethod
+    def _eh_inscricao(valor):
+        """Entende X, x, sim e 1 como inscrição."""
+        if valor is None:
+            return False
+        return str(valor).strip().lower() in {"x", "sim", "s", "1", "1.0"}
 
-        tabela = pd.DataFrame(linhas, columns=COLUNAS_PROBLEMAS)
-        return tabela.sort_values(["Tipo", "Aba", "Linha"]).reset_index(drop=True)
+    @staticmethod
+    def _texto(valor):
+        """Transforma a célula em texto limpo; célula vazia vira ''."""
+        if valor is None or (isinstance(valor, float) and pd.isna(valor)):
+            return ""
+        texto = str(valor).strip()
+        # Número lido como 21999990001.0 vira 21999990001
+        if texto.endswith(".0") and texto[:-2].isdigit():
+            texto = texto[:-2]
+        return "" if texto.lower() == "nan" else texto
+
+
+# ----------------------------------------------------------------------
+# Tela do Streamlit
+# O Streamlit é só a tela: quem lê a planilha é o Pandas, e quem
+# organiza os dados são as classes acima.
+# ----------------------------------------------------------------------
+def main():
+    st.title("🏆 Olimpíadas — Organizador de Equipes")
+    st.write(
+        "Envie a planilha das olimpíadas e o programa gera as listas "
+        "por esporte e categoria, e avisa onde há erro ou dado faltando."
+    )
+
+    arquivo = st.file_uploader("Envie a planilha das olimpíadas", type=["xlsx"])
+    usar_exemplo = st.checkbox("Usar a planilha de exemplo", value=arquivo is None)
+
+    if arquivo is None and not usar_exemplo:
+        st.info("Envie uma planilha .xlsx ou marque a planilha de exemplo.")
+        return
+
+    # O Pandas lê TODAS as abas de uma vez com sheet_name=None.
+    # O resultado é um dicionário: nome da aba -> tabela daquela aba.
+    try:
+        if arquivo is not None:
+            abas = pd.read_excel(arquivo, sheet_name=None, dtype=str)
+        else:
+            # Procura a planilha de exemplo na mesma pasta do app.py,
+            # mesmo se o comando for rodado de outra pasta.
+            exemplo = Path(__file__).parent / "planilha_exemplo.xlsx"
+            abas = pd.read_excel(exemplo, sheet_name=None, dtype=str)
+    except FileNotFoundError:
+        st.error("Não encontrei a planilha_exemplo.xlsx. Envie uma planilha .xlsx.")
+        return
+
+    campeonato = Campeonato()
+    campeonato.carregar(abas)
+
+    # Números gerais
+    col1, col2, col3 = st.columns(3)
+    col1.metric("Alunos", len(campeonato.alunos))
+    col2.metric("Equipes", len(campeonato.equipes))
+    problemas = campeonato.verificar_problemas()
+    col3.metric("Alertas", len(problemas))
+
+    # Filtros
+    st.subheader("Lista por esporte")
+    col1, col2, col3 = st.columns(3)
+    categoria = col1.selectbox("Categoria", campeonato.categorias())
+    genero = col2.selectbox("Gênero", campeonato.generos())
+    esporte = col3.selectbox("Esporte", campeonato.esportes())
+
+    equipe = campeonato.buscar_equipe(esporte, categoria, genero)
+    if equipe is None or equipe.quantidade() == 0:
+        st.info("Nenhum aluno nessa combinação de esporte, categoria e gênero.")
+    else:
+        st.write(
+            f"**{esporte.title()} — {categoria} — {genero}: "
+            f"{equipe.quantidade()} aluno(s)**"
+        )
+        tabela = pd.DataFrame(equipe.listar_alunos())
+        st.dataframe(tabela, use_container_width=True)
+        st.download_button(
+            "Baixar esta lista (CSV)",
+            data=tabela.to_csv(index=False).encode("utf-8"),
+            file_name=f"{esporte.lower()}-{categoria}-{genero}.csv",
+            mime="text/csv",
+        )
+
+    # Gráfico de alunos por esporte
+    st.subheader("Alunos por esporte")
+    contagem = campeonato.alunos_por_esporte()
+    if contagem:
+        grafico = pd.DataFrame(
+            {"Alunos": list(contagem.values())}, index=list(contagem.keys())
+        )
+        st.bar_chart(grafico)
+
+    # Alertas de erro
+    st.subheader("Alertas para conferir")
+    if not problemas:
+        st.success("Nenhum problema encontrado na planilha. 🎉")
+    else:
+        for problema in problemas:
+            st.warning(problema)
+
+
+if __name__ == "__main__":
+    main()
