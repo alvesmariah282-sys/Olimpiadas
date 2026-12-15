@@ -112,6 +112,13 @@ class Campeonato:
         for nome_da_aba, tabela in abas.items():
             categoria, genero = self._categoria_e_genero(nome_da_aba)
             esportes_da_aba = self._esportes_da_aba(tabela)
+
+            # Ignora abas que não são de inscrição, como as abas de
+            # lista por esporte ("Basquete - 1ª Cat"), que só têm
+            # NOME, TURMA, NÚMERO e TELEFONE, sem coluna de esporte.
+            # Sem isso, os mesmos alunos seriam lidos de novo, duplicados.
+            if not esportes_da_aba:
+                continue
             # Mapa do nome "arrumado" da coluna para o nome original
             # dela na planilha. Assim "Nome", "NOME" e "nome" funcionam.
             colunas = {
@@ -303,6 +310,8 @@ def main():
         "por esporte e categoria, e avisa onde há erro ou dado faltando."
     )
 
+    st.warning("⚠️ Colocar apenas os arquivos com as categorias")
+
     # A pessoa pode enviar o arquivo ou colar o link da planilha.
     opcao = st.radio(
         "Como você quer enviar a planilha?",
@@ -342,12 +351,14 @@ def main():
     # Ele lê tanto um arquivo enviado quanto um link.
     try:
         abas = pd.read_excel(fonte, sheet_name=None, dtype=str)
-    except Exception:
+    except Exception as erro:
         st.error(
             "Não consegui ler essa planilha. Confira se o arquivo é .xlsx "
             "ou, se for link do Google Planilhas, se o compartilhamento está "
             "como “qualquer pessoa com o link pode ver”."
         )
+        with st.expander("Detalhes do erro (para depuração)"):
+            st.code(str(erro))
         return
 
     campeonato = Campeonato()
