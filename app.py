@@ -112,13 +112,6 @@ class Campeonato:
         for nome_da_aba, tabela in abas.items():
             categoria, genero = self._categoria_e_genero(nome_da_aba)
             esportes_da_aba = self._esportes_da_aba(tabela)
-
-            # Ignora abas que não são de inscrição, como as abas de
-            # lista por esporte ("Basquete - 1ª Cat"), que só têm
-            # NOME, TURMA, NÚMERO e TELEFONE, sem coluna de esporte.
-            # Sem isso, os mesmos alunos seriam lidos de novo, duplicados.
-            if not esportes_da_aba:
-                continue
             # Mapa do nome "arrumado" da coluna para o nome original
             # dela na planilha. Assim "Nome", "NOME" e "nome" funcionam.
             colunas = {
