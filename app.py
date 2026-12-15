@@ -16,7 +16,6 @@ A ideia principal, em uma frase:
 
 import re
 import unicodedata
-from pathlib import Path
 
 import pandas as pd
 import streamlit as st
@@ -276,6 +275,27 @@ class Campeonato:
 # O Streamlit é só a tela: quem lê a planilha é o Pandas, e quem
 # organiza os dados são as classes acima.
 # ----------------------------------------------------------------------
+def converter_link_da_planilha(link):
+    """
+    Transforma um link do Google Planilhas num link de download .xlsx.
+
+    O link que a pessoa copia do navegador é para abrir a planilha
+    na tela, não para baixar o arquivo. O Pandas precisa do arquivo,
+    então trocamos o final do link por /export?format=xlsx.
+
+    Se o link já for de um arquivo .xlsx direto, devolve ele mesmo.
+    """
+    link = link.strip()
+    padrao_google = re.search(r"docs\.google\.com/spreadsheets/d/([^/]+)", link)
+    if padrao_google:
+        codigo_da_planilha = padrao_google.group(1)
+        return (
+            f"https://docs.google.com/spreadsheets/d/{codigo_da_planilha}"
+            "/export?format=xlsx"
+        )
+    return link
+
+
 def main():
     st.title("🏆 Olimpíadas — Organizador de Equipes")
     st.write(
@@ -283,25 +303,51 @@ def main():
         "por esporte e categoria, e avisa onde há erro ou dado faltando."
     )
 
-    arquivo = st.file_uploader("Envie a planilha das olimpíadas", type=["xlsx"])
-    usar_exemplo = st.checkbox("Usar a planilha de exemplo", value=arquivo is None)
+    # A pessoa pode enviar o arquivo ou colar o link da planilha.
+    opcao = st.radio(
+        "Como você quer enviar a planilha?",
+        ["Enviar arquivo", "Colar link da planilha"],
+        horizontal=True,
+    )
 
-    if arquivo is None and not usar_exemplo:
-        st.info("Envie uma planilha .xlsx ou marque a planilha de exemplo.")
-        return
+    if opcao == "Enviar arquivo":
+        fonte = st.file_uploader("Envie a planilha das olimpíadas", type=["xlsx"])
+        if fonte is None:
+            st.info("Envie uma planilha .xlsx para começar.")
+            return
+    else:
+        link = st.text_input(
+            "Cole o link da planilha",
+            placeholder="https://docs.google.com/spreadsheets/d/...",
+        )
+        st.info(
+            "📋 **Vai usar um link do Google Planilhas?**\n\n"
+            "Antes de colar o link aqui, confira o compartilhamento da planilha:\n\n"
+            "1. Abra a planilha no Google Planilhas.\n"
+            "2. Clique em **Compartilhar**, no canto superior direito.\n"
+            "3. Em **Acesso geral**, troque de “Restrito” para "
+            "“Qualquer pessoa com o link”.\n"
+            "4. Deixe como **Leitor** e clique em **Copiar link**.\n"
+            "5. Cole o link copiado no campo acima.\n\n"
+            "Se a planilha estiver privada, o programa não consegue ler "
+            "os dados. Também funciona colar o link direto de um arquivo .xlsx."
+        )
+        if not link.strip():
+            st.info("Cole o link da planilha para começar.")
+            return
+        fonte = converter_link_da_planilha(link)
 
     # O Pandas lê TODAS as abas de uma vez com sheet_name=None.
     # O resultado é um dicionário: nome da aba -> tabela daquela aba.
+    # Ele lê tanto um arquivo enviado quanto um link.
     try:
-        if arquivo is not None:
-            abas = pd.read_excel(arquivo, sheet_name=None, dtype=str)
-        else:
-            # Procura a planilha de exemplo na mesma pasta do app.py,
-            # mesmo se o comando for rodado de outra pasta.
-            exemplo = Path(__file__).parent / "planilha_exemplo.xlsx"
-            abas = pd.read_excel(exemplo, sheet_name=None, dtype=str)
-    except FileNotFoundError:
-        st.error("Não encontrei a planilha_exemplo.xlsx. Envie uma planilha .xlsx.")
+        abas = pd.read_excel(fonte, sheet_name=None, dtype=str)
+    except Exception:
+        st.error(
+            "Não consegui ler essa planilha. Confira se o arquivo é .xlsx "
+            "ou, se for link do Google Planilhas, se o compartilhamento está "
+            "como “qualquer pessoa com o link pode ver”."
+        )
         return
 
     campeonato = Campeonato()
